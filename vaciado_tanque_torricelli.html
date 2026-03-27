@@ -1,0 +1,315 @@
+
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+#wrap{padding:12px 0;font-family:var(--font-sans,sans-serif)}
+#cvs{display:block;width:100%;border-radius:12px;background:#0d1b2a}
+.row{display:flex;gap:10px;margin:10px 0;flex-wrap:wrap}
+.card{background:var(--color-background-secondary);border-radius:8px;padding:10px 14px;flex:1;min-width:90px}
+.clabel{font-size:11px;color:var(--color-text-secondary);margin-bottom:3px}
+.cval{font-size:20px;font-weight:500;color:var(--color-text-primary);font-family:var(--font-mono,monospace)}
+.cunit{font-size:11px;color:var(--color-text-secondary)}
+#tbox{background:var(--color-background-secondary);border-radius:8px;padding:10px 18px;flex:0 0 auto}
+#tval{font-size:30px;font-weight:500;font-family:var(--font-mono,monospace);color:var(--color-text-primary)}
+.btns{display:flex;gap:8px;margin-top:6px}
+button{background:transparent;border:0.5px solid var(--color-border-secondary);border-radius:8px;padding:7px 20px;font-size:13px;font-weight:500;color:var(--color-text-primary);cursor:pointer}
+button:hover{background:var(--color-background-secondary)}
+button:active{transform:scale(.98)}
+#pbtn{border-color:#378ADD;color:#378ADD}
+.bar-wrap{height:5px;background:var(--color-border-tertiary);border-radius:3px;overflow:hidden;margin:6px 0 2px}
+.bar{height:100%;border-radius:3px;background:#378ADD;transition:width .12s}
+</style>
+<div id="wrap">
+  <canvas id="cvs" height="360"></canvas>
+  <div class="bar-wrap"><div class="bar" id="bar" style="width:100%"></div></div>
+  <div class="row">
+    <div id="tbox">
+      <div class="clabel">Tiempo</div>
+      <div id="tval">0:00</div>
+      <div class="clabel" id="tlabel">de 4:46</div>
+    </div>
+    <div class="card"><div class="clabel">Nivel h</div><div class="cval" id="cv-h">2.30</div><div class="cunit">metros</div></div>
+    <div class="card"><div class="clabel">Velocidad chorro</div><div class="cval" id="cv-v">—</div><div class="cunit">m/s</div></div>
+    <div class="card"><div class="clabel">Caudal Q</div><div class="cval" id="cv-q">—</div><div class="cunit">L/s</div></div>
+    <div class="card"><div class="clabel">Volumen restante</div><div class="cval" id="cv-vol">—</div><div class="cunit">m³</div></div>
+  </div>
+  <div class="btns">
+    <button id="pbtn" onclick="togglePlay()">&#9654; Iniciar</button>
+    <button onclick="resetSim()">&#8635; Reiniciar</button>
+  </div>
+</div>
+<script>
+const R_s=0.45, R_o=0.022;
+const A_s=Math.PI*R_s*R_s;
+const A_o=Math.PI*R_o*R_o;
+const g=9.81;
+const h0=2.3;
+const T_total=4*60+46;
+const k=A_o/A_s*Math.sqrt(2*g);
+
+let h=h0, t=0, running=false, raf=null, lastTs=null, done=false;
+let particles=[], bubbles=[], waveOffset=0, jetAnim=0;
+
+const cv=document.getElementById('cvs');
+const ctx=cv.getContext('2d');
+let W=cv.clientWidth||600;
+cv.width=W*devicePixelRatio;
+cv.height=360*devicePixelRatio;
+ctx.scale(devicePixelRatio,devicePixelRatio);
+W=cv.clientWidth||600;
+const H_cv=360;
+
+const TKX=W*0.5-90, TKW=180, TKT=40, TKH=240, TKB=TKT+TKH;
+const CX=W*0.5;
+
+function spawnBubble(){
+  if(h<0.05) return;
+  const bx=TKX+10+Math.random()*(TKW-20);
+  const by=TKB-5;
+  bubbles.push({x:bx,y:by,r:1+Math.random()*3,vy:-(0.3+Math.random()*0.5),life:1});
+}
+function spawnParticle(){
+  const v=Math.sqrt(2*g*h);
+  particles.push({x:CX+(Math.random()-0.5)*4,y:TKB+14,vx:(Math.random()-0.5)*0.6,vy:1.5+Math.random()*v*0.25,life:1,r:1.5+Math.random()*2});
+}
+
+function drawScene(){
+  ctx.clearRect(0,0,W,H_cv);
+
+  ctx.fillStyle='#0d1b2a';
+  ctx.fillRect(0,0,W,H_cv);
+
+  const fillFrac=Math.max(0,h/h0);
+  const waterTop=TKB-fillFrac*TKH;
+  const waterH=fillFrac*TKH;
+
+  if(waterH>1){
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(TKX+3,TKT+3,TKW-6,TKH-6);
+    ctx.clip();
+    ctx.fillStyle='#0e3a6e';
+    ctx.fillRect(TKX+3,waterTop,TKW-6,waterH);
+
+    ctx.fillStyle='#1457a8';
+    for(let i=0;i<6;i++){
+      const wx=(waveOffset*1.2+i*32)%(TKW);
+      ctx.beginPath();
+      ctx.ellipse(TKX+wx,waterTop+3,18,4,0,0,Math.PI*2);
+      ctx.fill();
+    }
+    ctx.fillStyle='rgba(100,180,255,0.18)';
+    ctx.fillRect(TKX+3,waterTop,TKW-6,10);
+
+    bubbles.forEach(b=>{
+      ctx.globalAlpha=b.life*0.5;
+      ctx.strokeStyle='#5eb8ff';
+      ctx.lineWidth=1;
+      ctx.beginPath();
+      ctx.arc(b.x,b.y,b.r,0,Math.PI*2);
+      ctx.stroke();
+    });
+    ctx.globalAlpha=1;
+    ctx.restore();
+  }
+
+  ctx.strokeStyle='#4a8db8';
+  ctx.lineWidth=5;
+  ctx.strokeRect(TKX,TKT,TKW,TKH);
+  ctx.strokeStyle='#6aafd4';
+  ctx.lineWidth=1.5;
+  ctx.strokeRect(TKX+2,TKT+2,TKW-4,TKH-4);
+
+  ctx.strokeStyle='#2a6090';
+  ctx.lineWidth=3;
+  [[-70,-30],[30,70]].forEach(([a,b])=>{
+    [a,b].forEach(dx=>{
+      ctx.beginPath();
+      ctx.moveTo(CX+dx,TKB+3);
+      ctx.lineTo(CX+dx,TKB+48);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(CX+dx-10,TKB+48);
+      ctx.lineTo(CX+dx+10,TKB+48);
+      ctx.stroke();
+    });
+  });
+
+  const OW=10;
+  ctx.fillStyle='#1a3a5c';
+  ctx.fillRect(CX-OW/2-3,TKB,OW+6,12);
+  if(!done && h>0.005){
+    ctx.fillStyle='#1457a8';
+    ctx.fillRect(CX-OW/2,TKB+1,OW,10);
+  } else {
+    ctx.fillStyle='#0d1b2a';
+    ctx.fillRect(CX-OW/2,TKB+1,OW,10);
+  }
+
+  if(!done && h>0.005){
+    const v=Math.sqrt(2*g*h);
+    const jw=Math.max(2,OW*(h/h0)*0.9);
+    const jlen=Math.min(120,20+v*18);
+    const taper=Math.max(1,jw*0.3);
+    const alpha=Math.min(1,h/0.2);
+
+    ctx.save();
+    ctx.globalAlpha=alpha;
+    ctx.fillStyle='#1d6fc4';
+    ctx.beginPath();
+    ctx.moveTo(CX-jw/2,TKB+12);
+    ctx.quadraticCurveTo(CX-jw/3,TKB+jlen*0.5,CX-taper/2,TKB+12+jlen);
+    ctx.lineTo(CX+taper/2,TKB+12+jlen);
+    ctx.quadraticCurveTo(CX+jw/3,TKB+jlen*0.5,CX+jw/2,TKB+12);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle='#5faee8';
+    ctx.beginPath();
+    ctx.moveTo(CX-jw/2+1,TKB+12);
+    ctx.quadraticCurveTo(CX-jw/3+1,TKB+jlen*0.4,CX-taper/2+1,TKB+12+jlen*0.6);
+    ctx.lineTo(CX-taper/2+2.5,TKB+12+jlen*0.6);
+    ctx.quadraticCurveTo(CX-jw/3+2,TKB+jlen*0.4,CX-jw/2+3,TKB+12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    particles.forEach(p=>{
+      ctx.globalAlpha=p.life*0.8;
+      ctx.fillStyle='#5faee8';
+      ctx.beginPath();
+      ctx.arc(p.x,p.y,p.r,0,Math.PI*2);
+      ctx.fill();
+    });
+    ctx.globalAlpha=1;
+
+    ctx.fillStyle='rgba(30,90,160,0.25)';
+    ctx.beginPath();
+    ctx.ellipse(CX,TKB+12+jlen+6,jw*1.4,4,0,0,Math.PI*2);
+    ctx.fill();
+  }
+
+  const hPx=(h/h0)*TKH;
+  const lx=TKX-14;
+  if(h>0.08){
+    ctx.strokeStyle='rgba(100,180,255,0.5)';
+    ctx.lineWidth=0.8;
+    ctx.setLineDash([3,3]);
+    ctx.beginPath(); ctx.moveTo(lx-18,waterTop); ctx.lineTo(TKX-2,waterTop); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(lx-18,TKB); ctx.lineTo(TKX-2,TKB); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(lx-10,waterTop+5); ctx.lineTo(lx-10,TKB-5); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle='rgba(100,180,255,0.7)';
+    [[lx-10,waterTop+5,1],[lx-10,TKB-5,0]].forEach(([ax,ay,up])=>{
+      ctx.beginPath();
+      if(up){ctx.moveTo(ax-4,ay+7);ctx.lineTo(ax,ay);ctx.lineTo(ax+4,ay+7);}
+      else{ctx.moveTo(ax-4,ay-7);ctx.lineTo(ax,ay);ctx.lineTo(ax+4,ay-7);}
+      ctx.fill();
+    });
+    ctx.fillStyle='#7ab8e8';
+    ctx.font='italic 13px sans-serif';
+    ctx.textAlign='center';
+    ctx.fillText('h',lx-22,(waterTop+TKB)/2+4);
+    ctx.fillText(h.toFixed(2)+'m',lx-22,(waterTop+TKB)/2+18);
+  }
+
+  const rx=TKX+TKW+14;
+  ctx.strokeStyle='rgba(100,180,255,0.5)';
+  ctx.lineWidth=0.8;
+  ctx.setLineDash([3,3]);
+  ctx.beginPath(); ctx.moveTo(TKX+TKW+2,TKT+2); ctx.lineTo(rx+18,TKT+2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(CX,TKT+2); ctx.lineTo(rx+18,TKT+2); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle='#7ab8e8';
+  ctx.font='italic 13px sans-serif';
+  ctx.textAlign='left';
+  ctx.fillText('R = 0.45 m',rx+4,TKT+16);
+
+  ctx.fillStyle='rgba(30,70,120,0.7)';
+  ctx.font='11px sans-serif';
+  ctx.textAlign='left';
+  ctx.fillText('Aₛ = πR² = '+A_s.toFixed(4)+' m²  |  Aₒ = πr² = '+A_o.toFixed(5)+' m²  |  h₀ = 2.30 m',TKX,H_cv-10);
+
+  if(done){
+    ctx.fillStyle='rgba(0,200,140,0.92)';
+    ctx.font='500 16px sans-serif';
+    ctx.textAlign='center';
+    ctx.fillText('Tanque vaciado en '+fmtTime(T_total),CX,TKB+90);
+  }
+}
+
+function fmtTime(s){
+  const m=Math.floor(s/60),sec=Math.floor(s%60);
+  return m+':'+(sec<10?'0':'')+sec;
+}
+
+function updateUI(){
+  const v=h>0?Math.sqrt(2*g*h):0;
+  const Q=A_o*v*1000;
+  const vol=A_s*h;
+  document.getElementById('cv-h').textContent=h.toFixed(2);
+  document.getElementById('cv-v').textContent=v.toFixed(3);
+  document.getElementById('cv-q').textContent=Q.toFixed(2);
+  document.getElementById('cv-vol').textContent=vol.toFixed(3);
+  document.getElementById('tval').textContent=fmtTime(t);
+  const pct=Math.max(0,(1-t/T_total)*100);
+  document.getElementById('bar').style.width=pct.toFixed(1)+'%';
+  document.getElementById('bar').style.background=pct>30?'#378ADD':'#e24b4a';
+}
+
+let dropTick=0, bubTick=0;
+function tick(ts){
+  if(!lastTs) lastTs=ts;
+  const dt=Math.min((ts-lastTs)/1000,0.05);
+  lastTs=ts;
+
+  if(h>0){
+    const dhdt=-k*Math.sqrt(h);
+    h=Math.max(0,h+dhdt*dt);
+    t=Math.min(t+dt,T_total);
+    waveOffset=(waveOffset+dt*30)%TKW;
+    jetAnim=(jetAnim+dt)%1;
+
+    dropTick+=dt;
+    if(dropTick>0.04 && h>0.01){spawnParticle();dropTick=0;}
+    bubTick+=dt;
+    if(bubTick>0.12){spawnBubble();bubTick=0;}
+
+    particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=0.12;p.life-=dt*1.8;});
+    particles=particles.filter(p=>p.life>0&&p.y<TKB+200);
+    bubbles.forEach(b=>{b.y+=b.vy;b.life-=dt*0.7;});
+    bubbles=bubbles.filter(b=>b.life>0&&b.y>waterTopPx()-20);
+  }
+
+  if(h<=0.003){
+    h=0;done=true;running=false;
+    document.getElementById('pbtn').textContent='Completado';
+    document.getElementById('pbtn').disabled=true;
+    document.getElementById('tval').style.color='#1D9E75';
+  }
+
+  updateUI();drawScene();
+  if(running) raf=requestAnimationFrame(tick);
+}
+
+function waterTopPx(){return TKB-(h/h0)*TKH;}
+
+function togglePlay(){
+  if(done) return;
+  running=!running;
+  document.getElementById('pbtn').textContent=running?'⏸ Pausar':'▶ Continuar';
+  if(running){lastTs=null;raf=requestAnimationFrame(tick);}
+  else cancelAnimationFrame(raf);
+}
+
+function resetSim(){
+  cancelAnimationFrame(raf);
+  running=false;done=false;h=h0;t=0;lastTs=null;waveOffset=0;
+  particles=[];bubbles=[];
+  document.getElementById('pbtn').textContent='▶ Iniciar';
+  document.getElementById('pbtn').disabled=false;
+  document.getElementById('tval').style.color='var(--color-text-primary)';
+  updateUI();drawScene();
+}
+
+resetSim();
+</script>
